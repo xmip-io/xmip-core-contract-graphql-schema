@@ -1,6 +1,6 @@
 # xmip-core-contract-graphql-schema
 
-GraphQL schema content contract: a sound document always, held at the root to a bound schema when a Location names one. A technology of [xmip-core-contract](https://github.com/IlleNilsson/xmip-core-contract).
+GraphQL schema content contract: a sound document always, held at the root to a bound schema when a Location names one. A technology of [xmip-core-contract](https://github.com/xmip-io/xmip-core-contract).
 
 A document is read through `xmip-core-library-codec`'s character reader.
 Names are ASCII and white space is what the specification names, so any
@@ -26,4 +26,4 @@ nothing the contract capability does not.
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.

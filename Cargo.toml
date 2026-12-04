@@ -3,7 +3,7 @@ name = "xmip-core-contract-graphql-schema"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-contract-graphql-schema"
+repository = "https://github.com/xmip-io/xmip-core-contract-graphql-schema"
 description = "GraphQL schema content contract: a sound document always, held at the root to a bound schema when a Location names one. A xmip-core-contract technology."
 publish.workspace = true
 
