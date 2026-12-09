@@ -178,7 +178,7 @@ mod tests {
             "\"\"\"block\n\\\"\"\" text\"\"\" \"plain \\\" str\" 42"
         );
         let tokens = lex(text).expect("every kind of token should lex");
-        let kinds: Vec<&Kind> = tokens.iter().map(|t| &t.kind).collect();
+        let kinds: Vec<&Kind<'_>> = tokens.iter().map(|t| &t.kind).collect();
         assert_eq!(kinds[0], &Kind::Name("query"));
         assert_eq!(kinds[2], &Kind::Punct('('));
         assert_eq!(kinds[3], &Kind::Punct('$'));
@@ -215,7 +215,7 @@ mod tests {
     fn multibyte_text_lexes_in_strings_and_is_refused_elsewhere() {
         let tokens = lex("a(x: \"Zoë 名前\u{a0}\") # é\n\"\"\"größe\n\u{1f600}\"\"\" b")
             .expect("text past ASCII should lex in strings and comments");
-        let kinds: Vec<&Kind> = tokens.iter().map(|t| &t.kind).collect();
+        let kinds: Vec<&Kind<'_>> = tokens.iter().map(|t| &t.kind).collect();
         assert_eq!(kinds[4], &Kind::Str("Zoë 名前\u{a0}"));
         assert_eq!(kinds[6], &Kind::Str("größe\n\u{1f600}"));
         assert_eq!(tokens.last().map(|t| t.line), Some(3));

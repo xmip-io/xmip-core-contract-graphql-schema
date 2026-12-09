@@ -68,13 +68,18 @@ impl<'a> Parser<'a> {
     /// One level deeper, refused past the cap; [`Parser::leave`] when the
     /// level closes.
     pub(crate) fn enter(&mut self) -> Result<(), ContractError> {
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         codec::depth::within(self.depth, "a GraphQL document")
             .map_err(|deep| self.error(deep.message))
     }
 
     pub(crate) const fn leave(&mut self) {
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Past the token the parser is on.
+    pub(crate) const fn skip(&mut self) {
+        self.at = self.at.saturating_add(1);
     }
 
     pub(crate) fn done(&self) -> bool {
@@ -88,13 +93,13 @@ impl<'a> Parser<'a> {
     pub(crate) fn line(&self) -> usize {
         self.tokens
             .get(self.at)
-            .or(self.tokens.last())
+            .or_else(|| self.tokens.last())
             .map_or(0, |t| t.line)
     }
 
     pub(crate) fn take(&mut self) -> Option<Kind<'a>> {
         let kind = self.tokens.get(self.at).map(|t| t.kind);
-        self.at += 1;
+        self.skip();
         kind
     }
 
@@ -112,7 +117,7 @@ impl<'a> Parser<'a> {
 
     pub(crate) fn eat(&mut self, c: char) -> bool {
         if self.peek().is_some_and(|k| k.is(c)) {
-            self.at += 1;
+            self.skip();
             true
         } else {
             false
@@ -121,7 +126,7 @@ impl<'a> Parser<'a> {
 
     fn definition(&mut self) -> Result<Definition<'a>, ContractError> {
         if matches!(self.peek(), Some(Kind::Str(_))) {
-            self.at += 1; // a description
+            self.skip(); // a description
         }
         if self.peek().is_some_and(|k| k.is('{')) {
             let fields = self.selection_set()?;
@@ -155,7 +160,7 @@ impl<'a> Parser<'a> {
     fn operation(&mut self, kind: &'a str) -> Result<Definition<'a>, ContractError> {
         let name = self.peek().and_then(Kind::name);
         if name.is_some() {
-            self.at += 1;
+            self.skip();
         }
         if self.peek().is_some_and(|k| k.is('(')) {
             self.balanced('(', ')')?;
@@ -184,10 +189,10 @@ impl<'a> Parser<'a> {
                 Some(Kind::Punct('}')) => break,
                 Some(Kind::Spread) => {
                     if self.peek().and_then(Kind::name) == Some("on") {
-                        self.at += 1;
+                        self.skip();
                         self.expect_name("a type condition")?;
                     } else if matches!(self.peek(), Some(Kind::Name(_))) {
-                        self.at += 1;
+                        self.skip();
                     }
                     self.directives()?;
                     if self.peek().is_some_and(|k| k.is('{')) {
@@ -219,15 +224,15 @@ impl<'a> Parser<'a> {
     /// Whether the selection set that just closed at `end` held a spread —
     /// a set of only spreads is not empty.
     fn saw_spread_before(&self, end: usize) -> bool {
-        let mut depth = 0;
-        for token in self.tokens[..end].iter().rev() {
+        let mut depth = 0usize;
+        for token in self.tokens.get(..end).unwrap_or_default().iter().rev() {
             match &token.kind {
-                Kind::Punct('}') => depth += 1,
+                Kind::Punct('}') => depth = depth.saturating_add(1),
                 Kind::Punct('{') => {
                     if depth == 1 {
                         return false;
                     }
-                    depth -= 1;
+                    depth = depth.saturating_sub(1);
                 }
                 Kind::Spread if depth == 1 => return true,
                 _ => {}
@@ -241,11 +246,11 @@ impl<'a> Parser<'a> {
         if !self.eat(open) {
             return Err(self.error(format_args!("expected {open}")));
         }
-        let mut depth = 1;
+        let mut depth = 1usize;
         while depth > 0 {
             match self.take() {
-                Some(Kind::Punct(c)) if c == open => depth += 1,
-                Some(Kind::Punct(c)) if c == close => depth -= 1,
+                Some(Kind::Punct(c)) if c == open => depth = depth.saturating_add(1),
+                Some(Kind::Punct(c)) if c == close => depth = depth.saturating_sub(1),
                 Some(_) => {}
                 None => return Err(self.error(format_args!("{open} never closed by {close}"))),
             }
@@ -259,7 +264,7 @@ mod tests {
     use super::*;
     use std::assert_matches;
 
-    pub const SCHEMA: &str = r#"
+    const SCHEMA: &str = r#"
         "The schema"
         schema { query: Query mutation: Mutation }
         scalar DateTime @specifiedBy(url: "https://example")

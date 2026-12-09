@@ -32,7 +32,7 @@ impl<'a> Parser<'a> {
             "type" | "interface" | "input" => {
                 let name = self.expect_name("a type name")?;
                 if self.peek().and_then(Kind::name) == Some("implements") {
-                    self.at += 1;
+                    self.skip();
                     self.eat('&');
                     self.expect_name("an interface")?;
                     while self.eat('&') {
@@ -91,7 +91,7 @@ impl<'a> Parser<'a> {
                     self.balanced('(', ')')?;
                 }
                 if self.peek().and_then(Kind::name) == Some("repeatable") {
-                    self.at += 1;
+                    self.skip();
                 }
                 if self.expect_name("on")? != "on" {
                     return Err(self.error("expected on"));
@@ -144,7 +144,7 @@ impl<'a> Parser<'a> {
         let mut names = Vec::new();
         loop {
             if matches!(self.peek(), Some(Kind::Str(_))) {
-                self.at += 1;
+                self.skip();
             }
             if self.eat('}') {
                 return Ok(names);
@@ -187,11 +187,11 @@ impl<'a> Parser<'a> {
             Some(Kind::Punct('[')) => self.balanced('[', ']'),
             Some(Kind::Punct('{')) => self.balanced('{', '}'),
             Some(Kind::Punct('$')) => {
-                self.at += 1;
+                self.skip();
                 self.expect_name("a variable").map(|_| ())
             }
             Some(Kind::Name(_) | Kind::Int(_) | Kind::Float(_) | Kind::Str(_)) => {
-                self.at += 1;
+                self.skip();
                 Ok(())
             }
             _ => Err(self.error("expected a value")),

@@ -1,4 +1,10 @@
 #![forbid(unsafe_code)]
+// A Party's Stream is read here, so no count or index taken from it wraps or
+// panics; the tests' own made-up input is left to them.
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! The GraphQL schema content contract — a technology of `xmip-core-contract`.
 //!
@@ -99,12 +105,11 @@ impl Schema {
     /// operation's label is spelled only when it has an issue.
     fn issues(&self, definitions: &[Definition<'_>]) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
-        for (ordinal, definition) in definitions.iter().enumerate() {
+        for (ordinal, definition) in (1usize..).zip(definitions) {
             match definition {
                 Definition::Operation { kind, name, fields } => {
                     let root = self.roots.get(*kind).map_or("", String::as_str);
-                    let label =
-                        || name.map_or_else(|| format!("{kind} {}", ordinal + 1), str::to_string);
+                    let label = || name.map_or_else(|| format!("{kind} {ordinal}"), str::to_string);
                     let Some(known) = self.types.get(root) else {
                         issues.push(issue(
                             format!("the schema has no {kind} root type"),
