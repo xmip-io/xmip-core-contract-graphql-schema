@@ -4,12 +4,17 @@
 //! same parser as the executable half in `document.rs`; split from it on
 //! 2026-09-08 when one file held both and passed 400 lines.
 
+use contract::ContractError;
+
 use crate::document::{Definition, Parser};
 use crate::lexer::Kind;
 
-impl Parser {
-    pub(crate) fn type_system(&mut self, keyword: String) -> Result<Definition, String> {
-        match keyword.as_str() {
+impl<'a> Parser<'a> {
+    pub(crate) fn type_system(
+        &mut self,
+        keyword: &'a str,
+    ) -> Result<Definition<'a>, ContractError> {
+        match keyword {
             "schema" => {
                 self.directives()?;
                 let roots = self.roots()?;
@@ -98,12 +103,12 @@ impl Parser {
                 }
                 Ok(Definition::Directive { name })
             }
-            other => Err(self.error(&format!("{other:?} does not begin a definition"))),
+            other => Err(self.error(format_args!("{other:?} does not begin a definition"))),
         }
     }
 
     /// `@name[(args)]`, any number of them.
-    pub(crate) fn directives(&mut self) -> Result<(), String> {
+    pub(crate) fn directives(&mut self) -> Result<(), ContractError> {
         while self.eat('@') {
             self.expect_name("a directive name")?;
             if self.peek().is_some_and(|k| k.is('(')) {
@@ -114,7 +119,7 @@ impl Parser {
     }
 
     /// The `{ query: Q mutation: M }` of a schema definition.
-    pub(crate) fn roots(&mut self) -> Result<Vec<(String, String)>, String> {
+    pub(crate) fn roots(&mut self) -> Result<Vec<(&'a str, &'a str)>, ContractError> {
         if !self.eat('{') {
             return Err(self.error("expected { after schema"));
         }
@@ -132,7 +137,7 @@ impl Parser {
     /// A `{ ... }` body of field or value definitions: the names defined at
     /// its top level, arguments and types skipped. A `typed` body — a type,
     /// interface or input — gives every field a type; an enum body does not.
-    pub(crate) fn fields(&mut self, typed: bool) -> Result<Vec<String>, String> {
+    pub(crate) fn fields(&mut self, typed: bool) -> Result<Vec<&'a str>, ContractError> {
         if !self.eat('{') {
             return Err(self.error("expected {"));
         }
@@ -161,7 +166,7 @@ impl Parser {
     }
 
     /// `Name`, `[Type]`, either followed by `!`.
-    pub(crate) fn type_reference(&mut self) -> Result<(), String> {
+    pub(crate) fn type_reference(&mut self) -> Result<(), ContractError> {
         if self.eat('[') {
             self.enter()?;
             self.type_reference()?;
@@ -177,7 +182,7 @@ impl Parser {
     }
 
     /// One value: a scalar token, a list, or an object.
-    pub(crate) fn value(&mut self) -> Result<(), String> {
+    pub(crate) fn value(&mut self) -> Result<(), ContractError> {
         match self.peek() {
             Some(Kind::Punct('[')) => self.balanced('[', ']'),
             Some(Kind::Punct('{')) => self.balanced('{', '}'),
