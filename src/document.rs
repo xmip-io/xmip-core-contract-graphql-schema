@@ -1,40 +1,45 @@
 //! A GraphQL document read into its definitions: operations and fragments
 //! of an executable document, type system definitions of a schema — enough
 //! to say it is sound, which types it defines with which fields, and which
-//! fields each operation selects at its root.
+//! fields each operation selects at its root. A definition is a view of the
+//! text it was read from: a surface that keeps one copies what it keeps.
+
+use std::fmt::Display;
+
+use contract::ContractError;
 
 use crate::lexer::{Kind, Token, lex};
 
 /// One top-level definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Definition {
+pub enum Definition<'a> {
     /// `query`, `mutation` or `subscription`, named or not, and the fields
     /// it selects at its root.
     Operation {
-        kind: String,
-        name: Option<String>,
-        fields: Vec<String>,
+        kind: &'a str,
+        name: Option<&'a str>,
+        fields: Vec<&'a str>,
     },
     /// `fragment Name on Type`.
-    Fragment { name: String, on: String },
+    Fragment { name: &'a str, on: &'a str },
     /// `schema { query: Q ... }`: the root operation types it names.
-    Schema { roots: Vec<(String, String)> },
+    Schema { roots: Vec<(&'a str, &'a str)> },
     /// `type`, `interface`, `input`, `enum`, `union`, `scalar`, and their
     /// `extend` forms; the fields where the body has any.
     Type {
-        keyword: String,
-        name: String,
-        fields: Vec<String>,
+        keyword: &'a str,
+        name: &'a str,
+        fields: Vec<&'a str>,
     },
     /// `directive @name on ...`.
-    Directive { name: String },
+    Directive { name: &'a str },
 }
 
 /// Read `text` as a document.
 ///
 /// # Errors
 /// A lexical error, or a definition that is not one GraphQL has.
-pub fn parse(text: &str) -> Result<Vec<Definition>, String> {
+pub fn parse(text: &str) -> Result<Vec<Definition<'_>>, ContractError> {
     let tokens = lex(text)?;
     let mut parser = Parser {
         tokens,
@@ -46,87 +51,93 @@ pub fn parse(text: &str) -> Result<Vec<Definition>, String> {
         definitions.push(parser.definition()?);
     }
     if definitions.is_empty() {
-        return Err("a document with no definition".to_string());
+        return Err(ContractError::new("a document with no definition"));
     }
     Ok(definitions)
 }
 
-pub(crate) struct Parser {
-    pub(crate) tokens: Vec<Token>,
+pub(crate) struct Parser<'a> {
+    pub(crate) tokens: Vec<Token<'a>>,
     pub(crate) at: usize,
     /// How many selection sets or list types the parser is inside: each
     /// recurses once, so the text is refused past `codec::depth`'s cap.
     pub(crate) depth: usize,
 }
 
-impl Parser {
+impl<'a> Parser<'a> {
     /// One level deeper, refused past the cap; [`Parser::leave`] when the
     /// level closes.
-    pub(crate) fn enter(&mut self) -> Result<(), String> {
-        self.depth += 1;
+    pub(crate) fn enter(&mut self) -> Result<(), ContractError> {
+        self.depth = self.depth.saturating_add(1);
         codec::depth::within(self.depth, "a GraphQL document")
-            .map_err(|deep| self.error(&deep.message))
+            .map_err(|deep| self.error(deep.message))
     }
 
     pub(crate) const fn leave(&mut self) {
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Past the token the parser is on.
+    pub(crate) const fn skip(&mut self) {
+        self.at = self.at.saturating_add(1);
     }
 
     pub(crate) fn done(&self) -> bool {
         self.at >= self.tokens.len()
     }
 
-    pub(crate) fn peek(&self) -> Option<&Kind> {
+    pub(crate) fn peek(&self) -> Option<&Kind<'a>> {
         self.tokens.get(self.at).map(|t| &t.kind)
     }
 
     pub(crate) fn line(&self) -> usize {
         self.tokens
             .get(self.at)
-            .or(self.tokens.last())
+            .or_else(|| self.tokens.last())
             .map_or(0, |t| t.line)
     }
 
-    pub(crate) fn take(&mut self) -> Option<Kind> {
-        let kind = self.tokens.get(self.at).map(|t| t.kind.clone());
-        self.at += 1;
+    pub(crate) fn take(&mut self) -> Option<Kind<'a>> {
+        let kind = self.tokens.get(self.at).map(|t| t.kind);
+        self.skip();
         kind
     }
 
-    pub(crate) fn error(&self, what: &str) -> String {
-        format!("line {}: {what}", self.line())
+    /// `what` said at the line the parser is on: `line 3: expected on`.
+    pub(crate) fn error(&self, what: impl Display) -> ContractError {
+        ContractError::new(format!("line {}: {what}", self.line()))
     }
 
-    pub(crate) fn expect_name(&mut self, what: &str) -> Result<String, String> {
+    pub(crate) fn expect_name(&mut self, what: &str) -> Result<&'a str, ContractError> {
         match self.take() {
             Some(Kind::Name(name)) => Ok(name),
-            _ => Err(self.error(&format!("expected {what}"))),
+            _ => Err(self.error(format_args!("expected {what}"))),
         }
     }
 
     pub(crate) fn eat(&mut self, c: char) -> bool {
         if self.peek().is_some_and(|k| k.is(c)) {
-            self.at += 1;
+            self.skip();
             true
         } else {
             false
         }
     }
 
-    fn definition(&mut self) -> Result<Definition, String> {
+    fn definition(&mut self) -> Result<Definition<'a>, ContractError> {
         if matches!(self.peek(), Some(Kind::Str(_))) {
-            self.at += 1; // a description
+            self.skip(); // a description
         }
         if self.peek().is_some_and(|k| k.is('{')) {
             let fields = self.selection_set()?;
             return Ok(Definition::Operation {
-                kind: "query".to_string(),
+                kind: "query",
                 name: None,
                 fields,
             });
         }
         let keyword = self.expect_name("a definition")?;
-        match keyword.as_str() {
+        match keyword {
             "query" | "mutation" | "subscription" => self.operation(keyword),
             "fragment" => {
                 let name = self.expect_name("a fragment name")?;
@@ -142,19 +153,15 @@ impl Parser {
                 let keyword = self.expect_name("what to extend")?;
                 self.type_system(keyword)
             }
-            other => self.type_system(other.to_string()),
+            other => self.type_system(other),
         }
     }
 
-    fn operation(&mut self, kind: String) -> Result<Definition, String> {
-        let name = match self.peek() {
-            Some(Kind::Name(name)) => {
-                let name = name.clone();
-                self.at += 1;
-                Some(name)
-            }
-            _ => None,
-        };
+    fn operation(&mut self, kind: &'a str) -> Result<Definition<'a>, ContractError> {
+        let name = self.peek().and_then(Kind::name);
+        if name.is_some() {
+            self.skip();
+        }
         if self.peek().is_some_and(|k| k.is('(')) {
             self.balanced('(', ')')?;
         }
@@ -165,14 +172,14 @@ impl Parser {
 
     /// A selection set: the field names selected at its top level. Aliases
     /// are looked through, spreads skipped, nested sets consumed.
-    fn selection_set(&mut self) -> Result<Vec<String>, String> {
+    fn selection_set(&mut self) -> Result<Vec<&'a str>, ContractError> {
         self.enter()?;
         let fields = self.selections();
         self.leave();
         fields
     }
 
-    fn selections(&mut self) -> Result<Vec<String>, String> {
+    fn selections(&mut self) -> Result<Vec<&'a str>, ContractError> {
         if !self.eat('{') {
             return Err(self.error("expected a selection set"));
         }
@@ -182,10 +189,10 @@ impl Parser {
                 Some(Kind::Punct('}')) => break,
                 Some(Kind::Spread) => {
                     if self.peek().and_then(Kind::name) == Some("on") {
-                        self.at += 1;
+                        self.skip();
                         self.expect_name("a type condition")?;
                     } else if matches!(self.peek(), Some(Kind::Name(_))) {
-                        self.at += 1;
+                        self.skip();
                     }
                     self.directives()?;
                     if self.peek().is_some_and(|k| k.is('{')) {
@@ -217,15 +224,15 @@ impl Parser {
     /// Whether the selection set that just closed at `end` held a spread —
     /// a set of only spreads is not empty.
     fn saw_spread_before(&self, end: usize) -> bool {
-        let mut depth = 0;
-        for token in self.tokens[..end].iter().rev() {
+        let mut depth = 0usize;
+        for token in self.tokens.get(..end).unwrap_or_default().iter().rev() {
             match &token.kind {
-                Kind::Punct('}') => depth += 1,
+                Kind::Punct('}') => depth = depth.saturating_add(1),
                 Kind::Punct('{') => {
                     if depth == 1 {
                         return false;
                     }
-                    depth -= 1;
+                    depth = depth.saturating_sub(1);
                 }
                 Kind::Spread if depth == 1 => return true,
                 _ => {}
@@ -235,17 +242,17 @@ impl Parser {
     }
 
     /// Consume from `open` through its matching `close`, any nesting inside.
-    pub(crate) fn balanced(&mut self, open: char, close: char) -> Result<(), String> {
+    pub(crate) fn balanced(&mut self, open: char, close: char) -> Result<(), ContractError> {
         if !self.eat(open) {
-            return Err(self.error(&format!("expected {open}")));
+            return Err(self.error(format_args!("expected {open}")));
         }
-        let mut depth = 1;
+        let mut depth = 1usize;
         while depth > 0 {
             match self.take() {
-                Some(Kind::Punct(c)) if c == open => depth += 1,
-                Some(Kind::Punct(c)) if c == close => depth -= 1,
+                Some(Kind::Punct(c)) if c == open => depth = depth.saturating_add(1),
+                Some(Kind::Punct(c)) if c == close => depth = depth.saturating_sub(1),
                 Some(_) => {}
-                None => return Err(self.error(&format!("{open} never closed by {close}"))),
+                None => return Err(self.error(format_args!("{open} never closed by {close}"))),
             }
         }
         Ok(())
@@ -257,7 +264,7 @@ mod tests {
     use super::*;
     use std::assert_matches;
 
-    pub const SCHEMA: &str = r#"
+    const SCHEMA: &str = r#"
         "The schema"
         schema { query: Query mutation: Mutation }
         scalar DateTime @specifiedBy(url: "https://example")
@@ -281,32 +288,31 @@ mod tests {
 
     #[test]
     fn a_schema_reads_into_its_types_and_fields() {
-        let definitions = parse(SCHEMA).expect("parse");
+        let definitions = parse(SCHEMA).expect("the schema should parse");
         assert_eq!(definitions.len(), 13);
         assert_eq!(
             definitions[0],
             Definition::Schema {
-                roots: vec![
-                    ("query".into(), "Query".into()),
-                    ("mutation".into(), "Mutation".into())
-                ]
+                roots: vec![("query", "Query"), ("mutation", "Mutation")]
             }
         );
         let order = definitions
             .iter()
-            .find(|d| matches!(d, Definition::Type { name, .. } if name == "Order"));
+            .find(|d| matches!(d, Definition::Type { name, .. } if *name == "Order"));
         let Some(Definition::Type { fields, .. }) = order else {
-            panic!("Order");
+            panic!("the schema should define Order");
         };
         assert_eq!(fields, &["id", "lines", "status"]);
         assert!(definitions.iter().any(|d| matches!(d,
-            Definition::Type { keyword, fields, .. } if keyword == "union" && fields.len() == 2)));
+            Definition::Type { keyword, fields, .. } if *keyword == "union" && fields.len() == 2)));
         assert!(definitions.iter().any(|d| matches!(d,
-            Definition::Directive { name } if name == "key")));
-        let last = definitions.last().expect("extend");
+            Definition::Directive { name } if *name == "key")));
+        let last = definitions
+            .last()
+            .expect("the schema should end with its extend");
         assert_matches!(
             last,
-            Definition::Type { name, fields, .. } if name == "Query" && fields == &["me"]
+            Definition::Type { name, fields, .. } if *name == "Query" && fields == &["me"]
         );
     }
 
@@ -319,20 +325,20 @@ mod tests {
             fragment LineFields on Order { lines { sku qty } }
             subscription S { orderPlaced { id } }
         "#;
-        let definitions = parse(text).expect("parse");
+        let definitions = parse(text).expect("the executable document should parse");
         assert_eq!(definitions.len(), 5);
         assert_eq!(
             definitions[0],
             Definition::Operation {
-                kind: "query".into(),
-                name: Some("Orders".into()),
-                fields: vec!["orders".into()]
+                kind: "query",
+                name: Some("Orders"),
+                fields: vec!["orders"]
             }
         );
         assert_matches!(
             &definitions[1],
             Definition::Operation { kind, name: None, fields }
-                if kind == "mutation" && fields == &["placeOrder"]
+                if *kind == "mutation" && fields == &["placeOrder"]
         );
         assert_matches!(
             &definitions[2],
@@ -341,8 +347,8 @@ mod tests {
         assert_eq!(
             definitions[3],
             Definition::Fragment {
-                name: "LineFields".into(),
-                on: "Order".into()
+                name: "LineFields",
+                on: "Order"
             }
         );
         assert!(parse("{ ...F }").is_ok(), "only a spread is not empty");
@@ -352,11 +358,17 @@ mod tests {
     fn nesting_past_the_cap_is_refused_before_the_stack_is() {
         let deep = 100_000;
         let selections = format!("{}{}", "{ a ".repeat(deep), "}".repeat(deep));
-        let error = parse(&selections).expect_err("deep selections");
-        assert!(error.contains("nests past the 64 levels"), "{error}");
+        let error = parse(&selections).expect_err("selections past the cap should be refused");
+        assert!(
+            error.message.contains("nests past the 64 levels"),
+            "{error}"
+        );
         let list = format!("type T {{ a: {}ID{} }}", "[".repeat(deep), "]".repeat(deep));
-        let error = parse(&list).expect_err("deep list type");
-        assert!(error.contains("nests past the 64 levels"), "{error}");
+        let error = parse(&list).expect_err("a list type past the cap should be refused");
+        assert!(
+            error.message.contains("nests past the 64 levels"),
+            "{error}"
+        );
         let honest = format!("{}{}", "{ a ".repeat(64), "}".repeat(64));
         assert!(parse(&honest).is_ok());
     }
@@ -376,7 +388,8 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{why}");
         }
-        let error = parse("type A { id: ID }\ntype B { id ID }").expect_err("line");
-        assert!(error.starts_with("line 2:"), "{error}");
+        let error = parse("type A { id: ID }\ntype B { id ID }")
+            .expect_err("a field without its colon should be refused");
+        assert!(error.message.starts_with("line 2:"), "{error}");
     }
 }
