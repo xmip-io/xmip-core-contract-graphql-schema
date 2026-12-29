@@ -188,7 +188,7 @@ fn descriptor(id: String) -> ContractDescriptor {
     ContractDescriptor {
         id: ContractId(id),
         version: "1".to_string(),
-        representation: "application/graphql".to_string(),
+        representation: codec::mime::GRAPHQL.to_string(),
     }
 }
 
@@ -218,7 +218,7 @@ impl Contract for GraphqlSchema {
         if stream
             .media_type()
             .map(contract::media::essence)
-            .is_some_and(|essence| essence.eq_ignore_ascii_case("application/graphql"))
+            .is_some_and(|essence| essence.eq_ignore_ascii_case(codec::mime::GRAPHQL))
         {
             return Ok(true);
         }
