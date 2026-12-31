@@ -49,7 +49,7 @@ use contract::{
 #[cfg(feature = "default")]
 use document::{Definition, parse};
 #[cfg(feature = "default")]
-use stream::XmipStream;
+use stream::BaseStream;
 #[cfg(feature = "default")]
 use xcore::settings::Settings;
 
@@ -214,7 +214,7 @@ impl Contract for GraphqlSchema {
         &self.descriptor
     }
 
-    fn identify(&self, stream: &XmipStream) -> Result<bool, ContractError> {
+    fn identify(&self, stream: &BaseStream) -> Result<bool, ContractError> {
         if stream
             .media_type()
             .map(contract::media::essence)
@@ -234,7 +234,7 @@ impl Contract for GraphqlSchema {
             }))
     }
 
-    fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
+    fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError> {
         let malformed =
             |message: String| ValidationResult::of(vec![ValidationIssue::malformed(message)]);
         let text = match contract::text(stream)? {
@@ -289,6 +289,7 @@ impl ContractFactory for GraphqlSchemaFactory {
 mod tests {
     use super::*;
     use contract::fixture::stream_as as stream;
+    use stream::XmipStream;
     use xcore::XmipStreamId;
 
     const SCHEMA: &str = r"
