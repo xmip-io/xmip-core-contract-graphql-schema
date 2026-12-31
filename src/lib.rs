@@ -49,7 +49,7 @@ use contract::{
 #[cfg(feature = "default")]
 use document::{Definition, parse};
 #[cfg(feature = "default")]
-use stream::Stream;
+use stream::XmipStream;
 #[cfg(feature = "default")]
 use xcore::settings::Settings;
 
@@ -214,7 +214,7 @@ impl Contract for GraphqlSchema {
         &self.descriptor
     }
 
-    fn identify(&self, stream: &Stream) -> Result<bool, ContractError> {
+    fn identify(&self, stream: &XmipStream) -> Result<bool, ContractError> {
         if stream
             .media_type()
             .map(contract::media::essence)
@@ -234,7 +234,7 @@ impl Contract for GraphqlSchema {
             }))
     }
 
-    fn validate(&self, stream: &Stream) -> Result<ValidationResult, ContractError> {
+    fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
         let malformed =
             |message: String| ValidationResult::of(vec![ValidationIssue::malformed(message)]);
         let text = match contract::text(stream)? {
@@ -289,7 +289,7 @@ impl ContractFactory for GraphqlSchemaFactory {
 mod tests {
     use super::*;
     use contract::fixture::stream_as as stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const SCHEMA: &str = r"
         type Query { order(id: ID!): Order orders: [Order!]! }
@@ -381,7 +381,7 @@ mod tests {
         assert!(!result.valid);
         assert_eq!(result.issues[0].code, "malformed");
         assert!(result.issues[0].message.starts_with("line 1:"));
-        let binary = Stream::new(StreamId::new(1), vec![0xff], None);
+        let binary = XmipStream::new(XmipStreamId::new(1), vec![0xff], None);
         assert!(
             !GraphqlSchema::new()
                 .validate(&binary)
